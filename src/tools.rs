@@ -104,6 +104,19 @@ pub fn list() -> Value {
             }, "required": ["target"]}
         },
         {
+            "name": "drag",
+            "description": "Drag with the mouse from one place to another (move a card, a piece, a slider). from/to = red number, grid cell (e.g. 'B3') or 'x,y'. Returns a new screenshot.",
+            "inputSchema": {"type": "object", "properties": {
+                "from": {"type": "string", "description": "Where to grab, e.g. 'B3'"},
+                "to": {"type": "string", "description": "Where to drop, e.g. 'E3'"}
+            }, "required": ["from", "to"]}
+        },
+        {
+            "name": "game_info",
+            "description": "Rules, controls ('How to play') and description of the game that is open now, taken from its page. Use when you are unsure how the game works.",
+            "inputSchema": {"type": "object", "properties": {}}
+        },
+        {
             "name": "wait",
             "description": "Wait (for the opponent's move, an animation or an ad), then return a new screenshot.",
             "inputSchema": {"type": "object", "properties": {
@@ -146,6 +159,8 @@ pub fn call(name: &str, args: &Value) -> Result<Vec<Value>, String> {
         "find_games" => find_games(&s("query")).map(|t| vec![text(t)]),
         "look" => look_with("Current screen.", args.get("grid").and_then(|v| v.as_bool())),
         "click" => click(&s("target")),
+        "drag" => drag(&s("from"), &s("to")),
+        "game_info" => game_info(),
         "wait" => {
             let secs = args.get("seconds").and_then(|v| v.as_f64()).unwrap_or(2.0).clamp(0.5, 30.0);
             std::thread::sleep(Duration::from_millis((secs * 1000.0) as u64));
@@ -291,9 +306,15 @@ fn score(name: &str, query: &str) -> i32 {
     if n.contains(&q) {
         s += 50;
     }
+    // Longer words carry the meaning ("solitaire" beats "classic"); missing words cost.
     for w in q.split_whitespace() {
-        if n.contains(w) {
-            s += 10;
+        let weight = w.chars().count() as i32;
+        if n.split(|c: char| !c.is_alphanumeric()).any(|nw| nw == w) {
+            s += 3 * weight;
+        } else if n.contains(w) {
+            s += 2 * weight;
+        } else {
+            s -= weight;
         }
     }
     s
@@ -519,11 +540,11 @@ fn focus_game() {
     ab::eval("(() => { const g = document.querySelector(\"[data-graj-game='1']\"); if (g) { g.focus(); } return 1; })()").ok();
 }
 
-fn click(target: &str) -> Result<Vec<Value>, String> {
-    if target.is_empty() {
+/// Turn a target ("769", "C4", "2-2", "x,y") into a viewport point inside the game.
+fn resolve(v: &View, target: &str) -> Result<(f64, f64, String), String> {
+    if target.trim().is_empty() {
         return Err("target is empty: give the red number or grid cell from the screenshot".into());
     }
-    let v = capture(None)?;
     let (ox, oy, rw, rh) = match &v.rect {
         Some(r) => (r.x, r.y, r.w, r.h),
         None => (0.0, 0.0, 0.0, 0.0),
@@ -555,15 +576,62 @@ fn click(target: &str) -> Result<Vec<Value>, String> {
     };
     if let Some(r) = &v.rect {
         if x < r.x - 1.0 || y < r.y - 1.0 || x > r.x + r.w + 1.0 || y > r.y + r.h + 1.0 {
-            return Err(format!("'{target}' is outside the game area, click refused. Use a red number or grid cell from the latest screenshot."));
+            return Err(format!("'{target}' is outside the game area, refused. Use a red number or grid cell from the latest screenshot."));
         }
     }
-    let (xs, ys) = (format!("{x:.1}"), format!("{y:.1}"));
-    ab::run(&["mouse", "move", &xs, &ys])?;
-    ab::run(&["mouse", "down", "left"])?;
-    ab::run(&["mouse", "up", "left"])?;
+    Ok((x, y, what))
+}
+
+fn click(target: &str) -> Result<Vec<Value>, String> {
+    let v = capture(None)?;
+    let (x, y, what) = resolve(&v, target)?;
+    human_click(x, y)?;
     settle();
     look_content(&format!("Clicked {what}."))
+}
+
+/// Hover first, then press and release with a short pause: many canvas games ignore
+/// an instant down/up without a preceding move.
+fn human_click(x: f64, y: f64) -> Result<(), String> {
+    let f = |n: f64| format!("{n:.1}");
+    ab::run(&["mouse", "move", &f(x - 4.0), &f(y - 4.0)])?;
+    ab::run(&["mouse", "move", &f(x), &f(y), "--duration", "60", "--steps", "3"])?;
+    ab::run(&["mouse", "down", "left"])?;
+    std::thread::sleep(Duration::from_millis(90));
+    ab::run(&["mouse", "up", "left"])?;
+    Ok(())
+}
+
+/// Press on `from`, move smoothly to `to`, release (cards, pieces, sliders).
+fn drag(from: &str, to: &str) -> Result<Vec<Value>, String> {
+    let v = capture(None)?;
+    let (x1, y1, w1) = resolve(&v, from)?;
+    let (x2, y2, w2) = resolve(&v, to)?;
+    let f = |n: f64| format!("{n:.1}");
+    ab::run(&["mouse", "move", &f(x1 - 4.0), &f(y1 - 4.0)])?;
+    ab::run(&["mouse", "move", &f(x1), &f(y1), "--duration", "60", "--steps", "3"])?;
+    ab::run(&["mouse", "down", "left"])?;
+    std::thread::sleep(Duration::from_millis(120));
+    // a small first step so the game notices the drag start
+    ab::run(&["mouse", "move", &f(x1 + (x2 - x1) * 0.05), &f(y1 + (y2 - y1) * 0.05), "--duration", "80", "--steps", "4"])?;
+    ab::run(&["mouse", "move", &f(x2), &f(y2), "--duration", "450", "--steps", "20"])?;
+    ab::run(&["mouse", "up", "left"])?;
+    settle();
+    look_content(&format!("Dragged {w1} to {w2}."))
+}
+
+/// Rules, controls and description of the open game, from the page around it.
+fn game_info() -> Result<Vec<Value>, String> {
+    let title = ab::run(&["get", "title"]).ok().and_then(|v| v["title"].as_str().map(String::from)).unwrap_or_default();
+    let name = title.split(" - ").next().unwrap_or("").split(" | ").next().unwrap_or("").trim().to_string();
+    let mut d = description(&name);
+    if d.is_empty() {
+        d = description("");
+    }
+    if d.is_empty() {
+        d = trim_chars(&read_text()?, 3000);
+    }
+    Ok(vec![text(format!("Game: {name}\n\n{d}"))])
 }
 
 fn mark_point(m: &Mark, ox: f64, oy: f64) -> (f64, f64, String) {

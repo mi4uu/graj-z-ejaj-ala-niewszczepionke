@@ -43,12 +43,14 @@ Otworzy się okno przeglądarki, w którym AI gra. Możesz patrzeć.
 | `start_game(game)` | szuka gry na poki.com, otwiera ją, zwraca opis i zrzut planszy |
 | `look()` | zrzut samej gry z czerwonymi numerami na wszystkim, co da się kliknąć |
 | `click(target)` | klik po numerze, nazwie (`2-2`) albo `x,y`; zwraca nowy zrzut |
+| `drag(from, to)` | przeciąga (karty, pionki), te same cele co `click` |
+| `game_info()` | zasady, sterowanie i opis otwartej gry ze strony |
 | `wait(seconds)` | czeka na ruch przeciwnika, zwraca nowy zrzut |
 | `press_key`, `type_text` | klawiatura |
 | `read_page()` | tekst strony (zasady, opis) |
 | `find_games(query)`, `open_page(url)` | lista gier, dowolna strona |
 
-Projekt jest pod słabe modele: mało narzędzi, strona nigdy się nie przewija (zrzut pokazuje tylko grę), każda akcja od razu zwraca nowy obraz, klik trafia w środek pola nawet przez nakładki gry.
+Projekt jest pod słabe modele: mało narzędzi, strona nigdy się nie przewija (zrzut pokazuje tylko grę), każda akcja od razu zwraca nowy obraz, klik trafia w środek pola nawet przez nakładki gry, a gry bez przycisków (canvas) dostają żółtą siatkę A1, B2... (`click("C4")`). Kliki poza grą są odrzucane.
 
 ## Ustawienia (zmienne środowiskowe serwera MCP)
 
