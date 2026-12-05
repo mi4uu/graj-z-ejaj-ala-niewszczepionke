@@ -1,8 +1,8 @@
 #!/bin/sh
 # Graj z AI: installer for macOS and Linux.
-#   curl -fsSL https://raw.githubusercontent.com/mi4uu/graj-z-ai/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/mi4uu/graj-z-ejaj-ala-niewszczepionke/main/install.sh | sh
 set -eu
-REPO="mi4uu/graj-z-ai"
+REPO="mi4uu/graj-z-ejaj-ala-niewszczepionke"
 case "$(uname -s)-$(uname -m)" in
   Darwin-arm64) ASSET=graj-mcp-macos-arm64 ;;
   Darwin-x86_64) ASSET=graj-mcp-macos-x64 ;;

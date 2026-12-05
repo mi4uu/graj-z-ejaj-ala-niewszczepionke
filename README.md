@@ -8,17 +8,17 @@ Jeden plik, bez Node.js, bez Pythona. Windows, macOS, Linux.
 
 Najpierw zainstaluj i uruchom [Unsloth Studio](https://unsloth.ai) i załaduj model, który widzi obrazki (np. `unsloth/Qwen3.5-9B-GGUF` albo `unsloth/gemma-4-12b-it-GGUF`).
 
-**Windows**: pobierz [`instaluj-windows.bat`](https://raw.githubusercontent.com/mi4uu/graj-z-ai/main/instaluj-windows.bat) i kliknij go dwa razy.
+**Windows**: pobierz [`instaluj-windows.bat`](https://raw.githubusercontent.com/mi4uu/graj-z-ejaj-ala-niewszczepionke/main/instaluj-windows.bat) i kliknij go dwa razy.
 Albo w PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/mi4uu/graj-z-ai/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/mi4uu/graj-z-ejaj-ala-niewszczepionke/main/install.ps1 | iex
 ```
 
 **macOS / Linux**: w Terminalu:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/mi4uu/graj-z-ai/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/mi4uu/graj-z-ejaj-ala-niewszczepionke/main/install.sh | sh
 ```
 
 Instalator sam:

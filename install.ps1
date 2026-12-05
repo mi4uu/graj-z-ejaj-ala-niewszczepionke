@@ -1,7 +1,7 @@
 # Graj z AI: installer for Windows.
-#   irm https://raw.githubusercontent.com/mi4uu/graj-z-ai/main/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/mi4uu/graj-z-ejaj-ala-niewszczepionke/main/install.ps1 | iex
 $ErrorActionPreference = "Stop"
-$repo = "mi4uu/graj-z-ai"
+$repo = "mi4uu/graj-z-ejaj-ala-niewszczepionke"
 $tmp = Join-Path $env:TEMP "graj-mcp-setup.exe"
 Write-Host "Pobieram / downloading graj-mcp ..."
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
