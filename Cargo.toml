@@ -11,6 +11,7 @@ ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 flate2 = "1"
 tar = "0.4"
 base64 = "0.22"
+png = "0.17"
 
 [profile.release]
 opt-level = "z"

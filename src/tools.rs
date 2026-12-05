@@ -7,6 +7,7 @@
 //! - every action returns a fresh numbered screenshot, so the model always sees the result.
 
 use crate::ab;
+use crate::grid::{self, Grid};
 use base64::Engine;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -68,6 +69,8 @@ pub struct View {
     marks: Vec<Mark>,
     png: Vec<u8>,
     img_w: f64,
+    img_h: f64,
+    grid: Option<Grid>,
 }
 
 pub fn list() -> Value {
@@ -88,12 +91,14 @@ pub fn list() -> Value {
         },
         {
             "name": "look",
-            "description": "Screenshot of the game (or page) with red numbered boxes on everything clickable, plus the list of those numbers. Call it whenever you are unsure what is on screen.",
-            "inputSchema": {"type": "object", "properties": {}}
+            "description": "Screenshot of the game (or page) with red numbered boxes on everything clickable, plus the list of those numbers. Games without buttons get a yellow grid (A1, B2...) instead. Call it whenever you are unsure what is on screen.",
+            "inputSchema": {"type": "object", "properties": {
+                "grid": {"type": "boolean", "description": "Force the yellow A1/B2 grid on (true) or off (false). Default: automatic."}
+            }}
         },
         {
             "name": "click",
-            "description": "Click something in the game. target = the red number from the screenshot (e.g. '769'), or its label (e.g. '2-2', 'Play'), or 'x,y' pixel position in the screenshot. Returns a new screenshot after the click.",
+            "description": "Click something in the game. target = the red number from the screenshot (e.g. '769'), a yellow grid cell (e.g. 'C4'), a label (e.g. '2-2', 'Play'), or 'x,y' pixels in the screenshot. Clicks outside the game are refused. Returns a new screenshot after the click.",
             "inputSchema": {"type": "object", "properties": {
                 "target": {"type": "string", "description": "Number, label or 'x,y'"}
             }, "required": ["target"]}
@@ -139,7 +144,7 @@ pub fn call(name: &str, args: &Value) -> Result<Vec<Value>, String> {
     match name {
         "start_game" => start_game(&s("game")),
         "find_games" => find_games(&s("query")).map(|t| vec![text(t)]),
-        "look" => look_content("Current screen."),
+        "look" => look_with("Current screen.", args.get("grid").and_then(|v| v.as_bool())),
         "click" => click(&s("target")),
         "wait" => {
             let secs = args.get("seconds").and_then(|v| v.as_f64()).unwrap_or(2.0).clamp(0.5, 30.0);
@@ -147,6 +152,7 @@ pub fn call(name: &str, args: &Value) -> Result<Vec<Value>, String> {
             look_content(&format!("Waited {secs} s."))
         }
         "press_key" => {
+            focus_game();
             ab::run(&["press", &s("key")])?;
             settle();
             look_content(&format!("Pressed {}.", s("key")))
@@ -356,7 +362,23 @@ fn description(name: &str) -> String {
     let Some(i) = start else { return String::new() };
     let body = &t[i..];
     let end = body.find("\n## More games").unwrap_or(body.len());
-    trim_chars(body[..end].trim(), 2000)
+    let body = body[..end].trim();
+    // Put the "how to play" / "controls" sections first: they matter most for playing.
+    let mut first = String::new();
+    let mut rest = String::new();
+    for (n, sec) in body.split("\n## ").enumerate() {
+        let head = sec.lines().next().unwrap_or("").to_lowercase();
+        let key = n > 0 && (head.contains("control") || head.contains("how to play") || head.contains("rules"));
+        let piece = if n == 0 { sec.to_string() } else { format!("## {sec}") };
+        if key {
+            first.push_str(&piece);
+            first.push_str("\n\n");
+        } else {
+            rest.push_str(&piece);
+            rest.push_str("\n\n");
+        }
+    }
+    trim_chars(format!("{first}{rest}").trim(), 2500)
 }
 
 fn read_text() -> Result<String, String> {
@@ -392,9 +414,12 @@ fn game_rect() -> Option<Rect> {
     })
 }
 
-fn capture() -> Result<View, String> {
+/// Grid cell size in CSS pixels for canvas games.
+const GRID_CELL: f64 = 64.0;
+
+fn capture(force_grid: Option<bool>) -> Result<View, String> {
     let rect = game_rect();
-    // A game partly outside the window: bring it back once (the model never scrolls itself).
+    // A game partly outside the window: bring it back (the model never scrolls itself).
     if let Some(r) = &rect {
         let vh = ab::eval("innerHeight").ok().and_then(|v| v.as_f64()).unwrap_or(800.0);
         if r.y < -2.0 || r.y + r.h > vh + 2.0 {
@@ -408,9 +433,9 @@ fn capture() -> Result<View, String> {
         Some(_) => ab::run(&["screenshot", GAME_SEL, &p, "--annotate"])?,
         None => ab::run(&["screenshot", &p, "--annotate"])?,
     };
-    let png = std::fs::read(&path).map_err(|e| format!("screenshot missing: {e}"))?;
+    let mut png = std::fs::read(&path).map_err(|e| format!("screenshot missing: {e}"))?;
     let _ = std::fs::remove_file(&path);
-    let img_w = png_width(&png).unwrap_or(0.0);
+    let (img_w, img_h) = png_size(&png).unwrap_or((0.0, 0.0));
     let mut marks = Vec::new();
     if let Some(list) = data["annotations"].as_array() {
         for a in list {
@@ -430,66 +455,109 @@ fn capture() -> Result<View, String> {
             });
         }
     }
-    Ok(View { rect, marks, png, img_w })
+    // Canvas games expose (almost) nothing clickable: give the model a labelled grid.
+    let want_grid = force_grid.unwrap_or(rect.is_some() && marks.len() < 3);
+    let grid = if want_grid && img_w > 0.0 {
+        let scale = rect.as_ref().map(|r| img_w / r.w).filter(|s| s.is_finite() && *s > 0.0).unwrap_or(1.0);
+        let g = Grid::for_size(img_w as usize, img_h as usize, GRID_CELL * scale);
+        png = grid::draw(&png, g);
+        Some(g)
+    } else {
+        None
+    };
+    Ok(View { rect, marks, png, img_w, img_h, grid })
 }
 
-fn png_width(png: &[u8]) -> Option<f64> {
+fn png_size(png: &[u8]) -> Option<(f64, f64)> {
     if png.len() < 24 || &png[1..4] != b"PNG" {
         return None;
     }
-    Some(u32::from_be_bytes([png[16], png[17], png[18], png[19]]) as f64)
+    let w = u32::from_be_bytes([png[16], png[17], png[18], png[19]]) as f64;
+    let h = u32::from_be_bytes([png[20], png[21], png[22], png[23]]) as f64;
+    Some((w, h))
 }
 
 fn look_content(header: &str) -> Result<Vec<Value>, String> {
-    let v = capture()?;
+    look_with(header, None)
+}
+
+fn look_with(header: &str, force_grid: Option<bool>) -> Result<Vec<Value>, String> {
+    let v = capture(force_grid)?;
     let mut t = String::from(header.trim_end());
     t.push_str("\n\n");
     if v.rect.is_some() {
-        t.push_str("The screenshot shows only the game area. ");
+        t.push_str("The screenshot shows ONLY the game area (it is always kept in view, never scroll).\n");
     } else {
-        t.push_str("The screenshot shows the browser window. ");
+        t.push_str("The screenshot shows the browser window (no game area found on this page).\n");
     }
-    if v.marks.is_empty() {
-        t.push_str("No numbered items; click by 'x,y' position in the screenshot if needed.");
-    } else {
+    if !v.marks.is_empty() {
         t.push_str("Clickable items (red number: label):\n");
         for m in v.marks.iter().take(80) {
             let label = if m.name.is_empty() { "(no label)".to_string() } else { m.name.clone() };
             t.push_str(&format!("[{}] {} {}\n", m.number, m.role, label));
         }
-        t.push_str("To act: click with the number, e.g. click target='");
-        t.push_str(&v.marks[0].number.to_string());
-        t.push_str("'.");
+        t.push_str(&format!("To act: click with the red number, e.g. click target='{}'.\n", v.marks[0].number));
     }
+    if let Some(g) = v.grid {
+        t.push_str(&format!(
+            "Yellow grid: columns A-{} (left to right), rows 1-{} (top to bottom). Every cell has its label in its top-left corner. \
+             To click something, find the cell it is in and click that label, e.g. click target='{}'.\n",
+            (b'A' + g.cols as u8 - 1) as char,
+            g.rows,
+            g.label(g.cols / 2, g.rows / 2)
+        ));
+    }
+    if v.marks.is_empty() && v.grid.is_none() {
+        t.push_str("Nothing numbered here. Use look with grid=true to get a clickable grid.\n");
+    }
+    log_view(header, &t, &v.png);
     let b64 = base64::engine::general_purpose::STANDARD.encode(&v.png);
     Ok(vec![text(t), json!({"type": "image", "data": b64, "mimeType": "image/png"})])
 }
 
+fn focus_game() {
+    ab::eval("(() => { const g = document.querySelector(\"[data-graj-game='1']\"); if (g) { g.focus(); } return 1; })()").ok();
+}
+
 fn click(target: &str) -> Result<Vec<Value>, String> {
     if target.is_empty() {
-        return Err("target is empty: give the red number from the screenshot".into());
+        return Err("target is empty: give the red number or grid cell from the screenshot".into());
     }
-    let v = capture()?;
-    let (ox, oy, rw) = match &v.rect {
-        Some(r) => (r.x, r.y, r.w),
-        None => (0.0, 0.0, 0.0),
+    let v = capture(None)?;
+    let (ox, oy, rw, rh) = match &v.rect {
+        Some(r) => (r.x, r.y, r.w, r.h),
+        None => (0.0, 0.0, 0.0, 0.0),
     };
     // screenshot pixels -> CSS pixels (device pixel ratio may be > 1)
     let scale = if rw > 0.0 && v.img_w > 0.0 { v.img_w / rw } else { 1.0 };
-    let t = target.trim().trim_start_matches('[').trim_end_matches(']').trim_start_matches('@').trim_start_matches('e');
-    let (x, y, what) = if let Some((a, b)) = t.split_once(',') {
-        let (a, b) = (a.trim().parse::<f64>(), b.trim().parse::<f64>());
-        match (a, b) {
+    let raw = target.trim().trim_start_matches('[').trim_end_matches(']').trim_matches(['\'', '"']).trim();
+    let num = raw.trim_start_matches('@').trim_start_matches('e');
+    let grid_cell = v.grid.and_then(|g| g.parse(raw).map(|cr| (g, cr)));
+    let (x, y, what) = if let Some(m) = num.parse::<u64>().ok().and_then(|n| v.marks.iter().find(|m| m.number == n)) {
+        mark_point(m, ox, oy)
+    } else if let Some((g, (c, r))) = grid_cell {
+        let (fx, fy) = g.centre(c, r);
+        let (w, h) = if rw > 0.0 { (rw, rh) } else { (v.img_w / scale, v.img_h / scale) };
+        (ox + fx * w, oy + fy * h, format!("grid cell {}", g.label(c, r)))
+    } else if let Some((a, b)) = raw.split_once(',') {
+        match (a.trim().parse::<f64>(), b.trim().parse::<f64>()) {
             (Ok(a), Ok(b)) => (ox + a / scale, oy + b / scale, format!("position {a},{b}")),
             _ => return Err(format!("could not read '{target}' as x,y")),
         }
+    } else if let Some(m) = find_by_name(&v.marks, raw) {
+        mark_point(m, ox, oy)
     } else {
-        let m = find_mark(&v.marks, target, t).ok_or_else(|| {
-            format!("nothing called '{target}' on screen. Call look and use one of the red numbers.")
-        })?;
-        let label = if m.name.is_empty() { m.role.clone() } else { m.name.clone() };
-        (ox + m.bx + m.bw / 2.0, oy + m.by + m.bh / 2.0, format!("[{}] {}", m.number, label))
+        let hint = match v.grid {
+            Some(g) => format!(" Use a grid cell like '{}'.", g.label(0, 0)),
+            None => String::new(),
+        };
+        return Err(format!("nothing called '{target}' on screen. Call look and use a red number.{hint}"));
     };
+    if let Some(r) = &v.rect {
+        if x < r.x - 1.0 || y < r.y - 1.0 || x > r.x + r.w + 1.0 || y > r.y + r.h + 1.0 {
+            return Err(format!("'{target}' is outside the game area, click refused. Use a red number or grid cell from the latest screenshot."));
+        }
+    }
     let (xs, ys) = (format!("{x:.1}"), format!("{y:.1}"));
     ab::run(&["mouse", "move", &xs, &ys])?;
     ab::run(&["mouse", "down", "left"])?;
@@ -498,15 +566,43 @@ fn click(target: &str) -> Result<Vec<Value>, String> {
     look_content(&format!("Clicked {what}."))
 }
 
-fn find_mark<'a>(marks: &'a [Mark], raw: &str, t: &str) -> Option<&'a Mark> {
-    if let Ok(n) = t.parse::<u64>() {
-        if let Some(m) = marks.iter().find(|m| m.number == n) {
-            return Some(m);
-        }
-    }
+fn mark_point(m: &Mark, ox: f64, oy: f64) -> (f64, f64, String) {
+    let label = if m.name.is_empty() { m.role.clone() } else { m.name.clone() };
+    (ox + m.bx + m.bw / 2.0, oy + m.by + m.bh / 2.0, format!("[{}] {}", m.number, label))
+}
+
+fn find_by_name<'a>(marks: &'a [Mark], raw: &str) -> Option<&'a Mark> {
     let q = raw.trim().to_lowercase();
+    if q.is_empty() {
+        return None;
+    }
     marks
         .iter()
         .find(|m| m.name.to_lowercase() == q)
         .or_else(|| marks.iter().find(|m| m.name.to_lowercase().contains(&q)))
+}
+
+/// Keep the last screenshots and texts in <data dir>/logs for troubleshooting.
+fn log_view(header: &str, text: &str, png: &[u8]) {
+    let dir = ab::data_dir().join("logs");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let _ = std::fs::write(dir.join(format!("{ts}.png")), png);
+    let first = header.lines().next().unwrap_or("");
+    let _ = std::fs::write(dir.join(format!("{ts}.txt")), format!("{first}\n\n{text}"));
+    // keep the newest 80 files (40 screens)
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        let mut files: Vec<_> = rd.filter_map(|e| e.ok()).map(|e| e.path()).collect();
+        if files.len() > 80 {
+            files.sort();
+            for f in &files[..files.len() - 80] {
+                let _ = std::fs::remove_file(f);
+            }
+        }
+    }
 }

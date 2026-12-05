@@ -6,6 +6,7 @@
 //! `graj-mcp call <tool> [json]`  run one tool from a terminal (debugging)
 
 mod ab;
+mod grid;
 mod install;
 mod tools;
 

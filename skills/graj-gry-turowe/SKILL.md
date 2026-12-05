@@ -1,9 +1,9 @@
 ---
 name: graj-gry-turowe
-description: Play turn-based browser games (tic tac toe, chess, checkers, connect four, card and board games) on poki.com with the "graj" MCP tools. Use when the user asks to find, start, read about or play a web game.
+description: Find, start, read about and play browser games on poki.com with the "graj" MCP tools (tic tac toe, four in a row, checkers, chess, card and puzzle games). Use when the user asks to find a game, explain a game, or play one.
 ---
 
-# Playing turn-based browser games
+# Playing poki.com games with the graj tools
 
 You control a real browser through the `graj` tools. Talk to the user in their language.
 
@@ -11,69 +11,66 @@ You control a real browser through the `graj` tools. Talk to the user in their l
 
 | Tool | When |
 |---|---|
-| `start_game(game)` | FIRST. Finds the game on poki.com, opens it, returns the rules and a screenshot. |
+| `start_game(game)` | FIRST. Searches poki.com, opens the best match, returns its description, controls and a screenshot. |
 | `look()` | Whenever you are unsure what is on screen. |
-| `click(target)` | Make a move or press a button. `target` = the red number from the screenshot. |
-| `wait(seconds)` | After YOUR move, so the opponent can move. Also for ads and loading. |
-| `read_page()` | Read the game description / rules when they are not clear. |
-| `find_games(query)` | Only when the user wants to choose from a list. |
-| `press_key`, `type_text` | Keyboard games, text fields. |
+| `click(target)` | Press a button or make a move. See "How to click". |
+| `wait(seconds)` | After YOUR move (opponent's turn), for animations, loading and ads. |
+| `press_key(key)` | Keyboard games: `ArrowLeft`, `Space`, `Enter`, ... |
+| `read_page()` | Full page text when the user asks about the game or the rules are unclear. |
+| `find_games(query)` | When the user wants a list to choose from. |
 
-## Golden rules
+## The screenshot
 
-1. Never scroll and never look for the board elsewhere: every screenshot already shows ONLY the game area.
-2. Always click by the **red number** from the LATEST screenshot. Numbers can change; take them from the newest one.
-3. After every `click` you get a new screenshot. LOOK at it before the next move: did your piece appear? Whose turn is it?
-4. After your move: `wait(2)` once, then decide. Do not click while the opponent is moving.
-5. If something blocks the game (ad, "Play" / "Start" / "Continue" / "Skip" button, tutorial hand): click that button or `wait(5)`. Then `look()`.
-6. If a click did nothing twice: `look()`, re-read the numbers, try the label instead (e.g. `click("2-2")`).
-7. Do not stop half way. Play until the game shows a win, loss or draw, then tell the user the result.
+- It shows ONLY the game. The tools keep the game in view; you never scroll and never search the page for the board.
+- Red boxes with numbers = clickable buttons (listed in the text).
+- Yellow grid with labels `A1`, `B2`, ... = for games drawn as one picture (canvas). Columns are letters left to right, rows are numbers top to bottom; each cell shows its label in its top-left corner.
 
-## Turn loop
+## How to click
+
+1. If the thing has a red number: `click("<number>")`. Take numbers from the LATEST screenshot only.
+2. Otherwise find the yellow grid cell that contains it and `click("<cell>")`, e.g. `click("E5")`. Pick the cell that covers the CENTRE of the button or board square.
+3. Labels work too: `click("2-2")`, `click("Play")`.
+4. Clicks outside the game are refused. If a click did nothing: `look()`, then try the neighbouring grid cell.
+
+## Starting a game
+
+1. `start_game("<name>")`. Read the description: goal, controls (mouse or keys), number of players.
+2. Menus first: click "Play" / "Start" / the play triangle, then choose **vs computer / 1 player** unless the user wants otherwise.
+3. Ads, loading bars, tutorial hands: `wait(5)` and `look()`; click "Skip" / "Continue" / "X" if shown.
+4. Tell the user in one sentence what the game is and that you start playing.
+
+## Turn loop (turn-based games)
 
 ```
-start_game("tic tac toe")
 repeat:
-  read the screenshot: where are my pieces, where are the opponent's, whose turn
-  choose the best move (strategy below)
-  click(<number of that cell>)
-  check the new screenshot: my piece is there?
-  wait(2)            -> opponent moves
-until the game says win / lose / draw
+  look at the screenshot: my pieces, opponent pieces, whose turn
+  write the board as text for yourself (rows, columns)
+  choose the best move (strategies below)
+  click(...)                  -> new screenshot: is my move there?
+  wait(2)                     -> opponent moves
+until the game shows win / lose / draw
 ```
 
-Describe the board to yourself as text before each move, for example:
+Rules: never click during the opponent's move; never click an occupied square; finish the whole game, then tell the user the result and offer a rematch.
 
-```
-row 1: X . O
-row 2: . X .
-row 3: . . O
-```
+## Strategies
 
-## Tic tac toe (to WIN)
+**Tic tac toe** (cells `row-col`, `1-1` top left, `2-2` centre). First rule that applies:
+1. Win: two of yours in a line and the third empty -> take it.
+2. Block: two of the opponent's in a line and the third empty -> take it.
+3. Centre `2-2`.
+4. Corner opposite the opponent's corner (`1-1`<->`3-3`, `1-3`<->`3-1`).
+5. Any empty corner, then any side.
+Lines: 3 rows, 3 columns, diagonals `1-1 2-2 3-3` and `1-3 2-2 3-1`. Re-check 1 and 2 on all 8 lines before every move.
 
-Cells are usually labelled `row-column`: `1-1` top left, `2-2` center, `3-3` bottom right.
-Pick the first rule that applies:
+**Four in a row / Connect 4**: you drop into a COLUMN, so click anywhere in that column (top of the board). Win if you can make 4; block the opponent's 3; prefer the middle column; do not play a move that lets the opponent win right above it.
 
-1. **Win**: if you have two in a line (row, column or diagonal) and the third cell is empty, take it.
-2. **Block**: if the opponent has two in a line and the third cell is empty, take it.
-3. **Center** `2-2` if empty.
-4. **Opposite corner**: if the opponent has a corner, take the corner opposite to it (`1-1`<->`3-3`, `1-3`<->`3-1`).
-5. **Any empty corner**: `1-1`, `1-3`, `3-1`, `3-3`.
-6. **Any empty side**: `1-2`, `2-1`, `2-3`, `3-2`.
+**Checkers / chess**: two clicks per move: your piece, then the target square. Check the screenshot after the first click (the piece is highlighted, legal squares are marked). Captures are often mandatory in checkers.
 
-Lines to check (8): rows `1-1 1-2 1-3`, `2-1 2-2 2-3`, `3-1 3-2 3-3`; columns `1-1 2-1 3-1`, `1-2 2-2 3-2`, `1-3 2-3 3-3`; diagonals `1-1 2-2 3-3`, `1-3 2-2 3-1`.
+**Memory / match games**: remember what each card showed (write it down as text) and pair them.
 
-Before choosing, re-check rules 1 and 2 on all 8 lines. Never click an occupied cell.
+**Other games**: `read_page()` for the rules, follow on-screen hints.
 
-On Poki "Tic Tac Toe Ultimate": you are X (pink), the bot is O (cyan). Mode "Classic", level "Easy/Medium/Hard" are buttons on the right; leave them unless the user asks.
+## Answering questions about a game
 
-## Other games (short)
-
-- **Connect four**: click the column. Win/block 3-in-a-row first, prefer the middle column.
-- **Chess / checkers**: click your piece, then the target square (two clicks). Check the screenshot between them.
-- **Card / board games**: `read_page()` first for the rules, then follow the on-screen buttons.
-
-## When the user asks about the game
-
-Use the description returned by `start_game`, or `read_page()`, and summarise it: what the game is, how to win, controls.
+Use the description from `start_game` or `read_page()`: what it is, how to win, controls, modes. Keep it short.
