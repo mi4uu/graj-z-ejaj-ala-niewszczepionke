@@ -26,7 +26,13 @@ Instalator sam:
 1. kopiuje `graj-mcp` do folderu programu,
 2. pobiera [agent-browser](https://github.com/vercel-labs/agent-browser) (Vercel, Apache-2.0) i jego przeglądarkę Chrome dla AI (~150 MB, osobna, nie rusza Twojego Chrome),
 3. instaluje skill `graj-gry-turowe` (`~/.agents/skills`),
-4. dodaje serwer MCP `graj` do działającego Unsloth Studio (sam, bez hasła w aplikacji Desktop; w wersji webowej zapyta o login).
+4. wykrywa programy AI na komputerze i pyta (lista do zaznaczenia), gdzie dodać serwer MCP `graj`:
+   Unsloth Studio (sam, bez hasła w aplikacji Desktop), LM Studio, Claude Desktop oraz agenci obsługiwani przez
+   [agent-config](https://crates.io/crates/agent-config): Claude Code, Cursor, Codex, Copilot, Gemini/Antigravity, OpenCode,
+   Cline, Windsurf, Kilo Code, Amp, Crush, Pi, Qwen Code, Hermes i inni (tam, gdzie się da, także skill).
+   Istniejące ustawienia zostają, przy pierwszej zmianie pliku powstaje kopia `.bak`.
+
+`graj-mcp detect` pokazuje, co instalator widzi na komputerze.
 
 ## Granie
 

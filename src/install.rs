@@ -7,14 +7,14 @@ use std::path::{Path, PathBuf};
 
 /// Pinned for reliability; bump deliberately after testing.
 const AGENT_BROWSER_VERSION: &str = "0.45.0";
-const SKILL_NAME: &str = "graj-gry-turowe";
+pub const SKILL_NAME: &str = "graj-gry-turowe";
 const SKILL_MD: &str = include_str!("../skills/graj-gry-turowe/SKILL.md");
 
 pub fn run(yes: bool) {
     println!("==============================================");
     println!(" Graj z AI {} - instalator / installer", crate::VERSION);
     println!("==============================================\n");
-    let ok = match steps() {
+    let ok = match steps(yes) {
         Ok(()) => {
             println!("\nGOTOWE! / DONE!");
             println!("W Unsloth: nowy czat -> wlacz narzedzia (Tools) i MCP 'graj' -> napisz np.:");
@@ -36,7 +36,7 @@ pub fn run(yes: bool) {
     }
 }
 
-fn steps() -> Result<(), String> {
+fn steps(yes: bool) -> Result<(), String> {
     let bin_dir = ab::data_dir().join("bin");
     std::fs::create_dir_all(&bin_dir).map_err(|e| format!("cannot create {}: {e}", bin_dir.display()))?;
 
@@ -69,32 +69,46 @@ fn steps() -> Result<(), String> {
     }
     done("ok");
 
-    // 4. The skill (Unsloth reads ~/.agents/skills, Claude Code ~/.claude/skills).
+    // 4. The skill in the shared ~/.agents/skills (Unsloth Studio and most agents read it).
     step(4, &format!("Instaluje skill '{SKILL_NAME}' / Installing the skill"));
-    for root in [".agents/skills", ".claude/skills"] {
-        let dir = ab::home_dir().join(root).join(SKILL_NAME);
-        if root.starts_with(".claude") && !ab::home_dir().join(".claude").exists() {
-            continue;
-        }
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        std::fs::write(dir.join("SKILL.md"), SKILL_MD).map_err(|e| e.to_string())?;
-        done(&dir.display().to_string());
-    }
+    let dir = ab::home_dir().join(".agents/skills").join(SKILL_NAME);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join("SKILL.md"), SKILL_MD).map_err(|e| e.to_string())?;
+    done(&dir.display().to_string());
 
-    // 5. MCP config for any client + automatic registration in Unsloth Studio.
-    step(5, "Podlaczam do Unsloth Studio / Connecting to Unsloth Studio");
+    // 5. MCP config for any client + the apps the user picks.
+    step(5, "Szukam programow AI / Looking for AI apps");
     let cfg = json!({"mcpServers": {"graj": {"command": target.to_string_lossy(), "args": ["mcp"]}}});
     let cfg_path = ab::data_dir().join("mcp.json");
     std::fs::write(&cfg_path, serde_json::to_string_pretty(&cfg).unwrap()).map_err(|e| e.to_string())?;
-    match register_unsloth(&cfg) {
-        Ok(msg) => done(&msg),
-        Err(e) => {
-            println!("   ! {e}");
-            println!("   Recznie / manually: Unsloth -> MCP -> Import -> wklej / paste:");
-            println!("{}", serde_json::to_string_pretty(&cfg).unwrap());
-            println!("   (zapisane tez w / also saved in {})", cfg_path.display());
+    let found = crate::harness::detect(&target);
+    if found.is_empty() {
+        println!("   ! Nie znalazlem programow AI / no AI apps found.");
+        println!("   Uruchom Unsloth Studio i odpal instalator jeszcze raz, albo dodaj recznie:");
+    } else {
+        let labels: Vec<String> = found.iter().map(|t| format!("{}  ({})", t.name, t.detail)).collect();
+        let picked: Vec<usize> = if yes {
+            (0..found.len()).collect()
+        } else {
+            println!("   Spacja = zaznacz/odznacz, Enter = dalej / Space = toggle, Enter = continue");
+            dialoguer::MultiSelect::new()
+                .with_prompt("   Gdzie dodac 'graj'? / Where to add 'graj'?")
+                .items(&labels)
+                .defaults(&vec![true; labels.len()])
+                .interact()
+                .map_err(|e| format!("wybor przerwany / selection aborted: {e}"))?
+        };
+        for i in picked {
+            let t = &found[i];
+            match crate::harness::install(t, &target, &cfg, SKILL_MD) {
+                Ok(msg) => done(&format!("{}: {msg}", t.name)),
+                Err(e) => println!("   !  {}: {e}", t.name),
+            }
         }
+        println!("   Inne programy / other apps: wklej / paste:");
     }
+    println!("{}", serde_json::to_string_pretty(&cfg).unwrap());
+    println!("   (zapisane w / saved in {})", cfg_path.display());
 
     // 6. Smoke test: open a page in the AI browser and close it.
     step(6, "Test przegladarki / Browser test");
@@ -195,7 +209,7 @@ fn studio_home() -> PathBuf {
         .unwrap_or_else(|_| ab::home_dir().join(".unsloth").join("studio"))
 }
 
-fn find_unsloth() -> Option<String> {
+pub fn find_unsloth() -> Option<String> {
     for port in [8888, 8889, 8890, 8891, 8892] {
         let base = format!("http://127.0.0.1:{port}");
         if let Ok(r) = ureq::get(&format!("{base}/api/health")).timeout(std::time::Duration::from_secs(2)).call() {
@@ -219,7 +233,10 @@ fn token(base: &str) -> Result<String, String> {
             }
         }
     }
-    // Fall back to asking for the Unsloth login.
+    // Fall back to asking for the Unsloth login (only when someone can answer).
+    if !std::io::IsTerminal::is_terminal(&std::io::stdin()) || std::env::var("GRAJ_NONINTERACTIVE").is_ok() {
+        return Err("no Unsloth Desktop secret here; run the installer in a terminal to log in, or import mcp.json in Unsloth".into());
+    }
     print!("   Unsloth login (Enter = unsloth): ");
     let _ = std::io::stdout().flush();
     let mut user = String::new();
@@ -236,8 +253,8 @@ fn token(base: &str) -> Result<String, String> {
     v["access_token"].as_str().map(String::from).ok_or_else(|| "Unsloth login failed".into())
 }
 
-fn register_unsloth(cfg: &Value) -> Result<String, String> {
-    let base = find_unsloth().ok_or("Unsloth Studio nie dziala (wlacz go i uruchom instalator jeszcze raz) / Unsloth Studio is not running")?;
+pub fn register_unsloth(cfg: &Value) -> Result<String, String> {
+    let base = find_unsloth().ok_or("Unsloth Studio is not running")?;
     let tok = token(&base)?;
     let r = ureq::post(&format!("{base}/api/mcp/servers/import"))
         .set("Authorization", &format!("Bearer {tok}"))

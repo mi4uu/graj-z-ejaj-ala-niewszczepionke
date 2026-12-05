@@ -7,6 +7,7 @@
 
 mod ab;
 mod grid;
+mod harness;
 mod install;
 mod tools;
 
@@ -19,7 +20,13 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("mcp") => serve(),
-        Some("install") => install::run(args.iter().any(|a| a == "--yes")),
+        Some("install") => {
+            let yes = args.iter().any(|a| a == "--yes");
+            if yes {
+                std::env::set_var("GRAJ_NONINTERACTIVE", "1");
+            }
+            install::run(yes)
+        }
         Some("call") => {
             let name = args.get(1).cloned().unwrap_or_default();
             let a: Value = args.get(2).and_then(|s| serde_json::from_str(s).ok()).unwrap_or(json!({}));
@@ -39,9 +46,15 @@ fn main() {
                 }
             }
         }
+        Some("detect") => {
+            let exe = ab::data_dir().join("bin").join(ab::exe_name("graj-mcp"));
+            for t in harness::detect(&exe) {
+                println!("{:<22} {}", t.name, t.detail);
+            }
+        }
         Some("--version") | Some("-V") => println!("graj-mcp {VERSION}"),
         Some("--help") | Some("-h") => println!(
-            "graj-mcp {VERSION}\n\nUsage:\n  graj-mcp install [--yes]   set everything up\n  graj-mcp mcp               MCP stdio server\n  graj-mcp call <tool> [json] run one tool"
+            "graj-mcp {VERSION}\n\nUsage:\n  graj-mcp install [--yes]   set everything up\n  graj-mcp detect            list AI apps found on this computer\n  graj-mcp mcp               MCP stdio server\n  graj-mcp call <tool> [json] run one tool"
         ),
         None if std::io::stdin().is_terminal() => install::run(false),
         None => serve(),
