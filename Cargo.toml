@@ -1,0 +1,19 @@
+[package]
+name = "graj-mcp"
+version = "0.1.0"
+edition = "2021"
+description = "One-click MCP server that lets a local LLM (Unsloth Studio, LM Studio, Claude Desktop) open and play turn-based browser games"
+license = "Apache-2.0"
+
+[dependencies]
+serde_json = "1"
+ureq = { version = "2", default-features = false, features = ["tls", "json"] }
+flate2 = "1"
+tar = "0.4"
+base64 = "0.22"
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
+codegen-units = 1
